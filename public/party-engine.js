@@ -53,6 +53,8 @@ function partyCpu(hp,a,i,history,level,randomInt){
  for(let c=1;c<=3;c++){moves[i]=c;visit(0,1,c)}
  const max=Math.max(...scores),weights=scores.map(v=>Math.exp((v-max)*1.8)+.035),sum=weights.reduce((a,b)=>a+b,0);return pick(weights.map(v=>v/sum))
 }
+function emptyScore(){return {wins:0,losses:0,draws:0,streak:0,best:0}}
+function recordScore(score,win,draw=false){if(draw){score.draws++;score.streak=0}else if(win){score.wins++;score.streak++;score.best=Math.max(score.best,score.streak)}else{score.losses++;score.streak=0}}
 function createPartyRooms(randomId,randomInt,now=Date.now){
  const rooms=new Map(),ok=body=>({status:200,body}),fail=(status,error)=>({status,body:{error}});
  const name=(v,i)=>typeof v==='string'?Array.from(v.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,'').trim()).slice(0,16).join('')||'プレイヤー'+(i+1):'プレイヤー'+(i+1);
@@ -62,7 +64,7 @@ function createPartyRooms(randomId,randomInt,now=Date.now){
  const host=r=>humans(r)[0]??-1;
  const commitCpu=r=>{if(r.phase==='playing')for(const i of alive(r))if(r.players[i].cpu&&r.pending[i]===null)r.pending[i]=partyCpu(r.hp,r.attacker,i,r.history,r.difficulty,randomInt)};
  function nextAttacker(r,previous){const k=r.order.indexOf(previous);for(let j=1;j<=r.order.length;j++){const i=r.order[(k+j)%r.order.length];if(r.hp[i]>0&&!r.players[i].left)return i}return null}
- function finish(r){const a=alive(r);if(a.length>1)return false;r.phase='finished';r.reveal=false;for(const i of members(r))if(r.players[i].cpu)r.ready[i]=true;r.winner=a.length===1?a[0]:-1;r.pending=Array(4).fill(null);r.attacker=null;return true}
+ function finish(r){const a=alive(r);if(a.length>1)return false;r.phase='finished';r.reveal=false;for(const i of members(r))if(r.players[i].cpu)r.ready[i]=true;r.winner=a.length===1?a[0]:-1;for(const i of r.order)recordScore(r.scores[i],r.winner===i,r.winner===-1);r.pending=Array(4).fill(null);r.attacker=null;return true}
  function start(r){r.order=members(r);for(let i=r.order.length-1;i>0;i--){const j=randomInt(i+1);[r.order[i],r.order[j]]=[r.order[j],r.order[i]]}r.hp=Array.from({length:4},(_,i)=>r.players[i]&&!r.players[i].left?5:0);r.pending=Array(4).fill(null);r.ready=Array(4).fill(false);r.turn=1;r.match++;r.history=[];r.reveal=false;r.confirmed=Array(4).fill(false);r.phase='playing';r.winner=null;r.attacker=r.order[0];commitCpu(r)}
  function append(r,z){r.history.unshift(z);if(r.history.length>150)r.history.pop()}
  function openReveal(r){r.reveal=true;r.confirmed=Array(4).fill(false)}
@@ -88,12 +90,12 @@ function createPartyRooms(randomId,randomInt,now=Date.now){
    else settle(r);
   }else maybeRematch(r)
  }
- function view(r,i){return {id:r.id,me:i,phase:r.phase,host:host(r),difficulty:r.difficulty,resultPending:!!r.reveal,confirmed:!!r.confirmed?.[i],confirmedCount:humans(r).filter(j=>r.confirmed?.[j]).length,humanCount:humans(r).length,players:r.players.map((p,j)=>p?{name:p.name,cpu:!!p.cpu,left:p.left,hp:r.hp[j],locked:r.pending[j]!==null,ready:r.ready[j],online:!p.left&&(p.cpu||now()-p.seen<25000)}:null),ownMove:r.pending[i],attacker:r.attacker,order:r.order.slice(),turn:r.turn,match:r.match,winner:r.winner,history:r.history.slice(0,150)}}
+ function view(r,i){return {id:r.id,me:i,phase:r.phase,host:host(r),difficulty:r.difficulty,resultPending:!!r.reveal,confirmed:!!r.confirmed?.[i],confirmedCount:humans(r).filter(j=>r.confirmed?.[j]).length,humanCount:humans(r).length,players:r.players.map((p,j)=>p?{name:p.name,cpu:!!p.cpu,left:p.left,hp:r.hp[j],locked:r.pending[j]!==null,ready:r.ready[j],online:!p.left&&(p.cpu||now()-p.seen<25000)}:null),ownMove:r.pending[i],attacker:r.attacker,order:r.order.slice(),turn:r.turn,match:r.match,winner:r.winner,history:r.history.slice(0,150),scores:r.scores.map(x=>({...x}))}}
  function dispatch(action,b){
   const t=now();for(const [id,r] of rooms)if(t-r.touched>3600000)rooms.delete(id);
   if(action==='create'){
    if(rooms.size>=150)return fail(503,'パーティールームが満員です。');
-   const id=randomId(12),token=randomId(32),r={id,players:[{token,name:name(b.name,0),seen:t,left:false},null,null,null],hp:[5,0,0,0],pending:Array(4).fill(null),ready:Array(4).fill(false),order:[],phase:'lobby',difficulty:'normal',attacker:null,turn:1,match:0,winner:null,history:[],touched:t};rooms.set(id,r);return ok({token,state:view(r,0)});
+   const id=randomId(12),token=randomId(32),r={id,players:[{token,name:name(b.name,0),seen:t,left:false},null,null,null],hp:[5,0,0,0],pending:Array(4).fill(null),ready:Array(4).fill(false),order:[],scores:Array.from({length:4},emptyScore),phase:'lobby',difficulty:'normal',attacker:null,turn:1,match:0,winner:null,history:[],touched:t};rooms.set(id,r);return ok({token,state:view(r,0)});
   }
   const r=rooms.get(b.id);if(!r)return fail(404,'ルームが見つかりません。');
   // Expire missing members only on an actual request. No timers retain empty rooms.

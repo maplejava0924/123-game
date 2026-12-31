@@ -13,8 +13,8 @@ function createRooms(resolve,randomId,randomSide,now=Date.now){
  const name=(value,fallback)=>typeof value==='string'?Array.from(value.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,'').trim()).slice(0,16).join('')||fallback:fallback;
  const fail=(status,error)=>({status,body:{error}});
  const ok=body=>({status:200,body});
- const init=(r,first)=>{r.damage=[0,0];r.attacker=first;r.turn=1;r.pending=[null,null];r.history=[];r.winner=null;r.ready=[false,false];r.match=(r.match||0)+1};
- const view=(r,i)=>({id:r.id,me:i,joined:!!r.tokens[1],names:r.names.slice(),ownMove:r.pending[i],damage:r.damage.slice(),attacker:r.attacker,turn:r.turn,match:r.match,winner:r.winner,history:r.history.slice(0,150),locked:r.pending[i]!==null,opponentLocked:r.pending[1-i]!==null,ready:r.ready[i],opponentReady:r.ready[1-i],opponentOnline:!!r.tokens[1]&&now()-r.seen[1-i]<25000});
+ const init=(r,first)=>{r.damage=[0,0];r.attacker=first;r.turn=1;r.pending=[null,null];r.history=[];r.winner=null;r.ready=[false,false];r.resultPending=false;r.confirmed=[false,false];r.match=(r.match||0)+1};
+ const view=(r,i)=>({id:r.id,me:i,joined:!!r.tokens[1],names:r.names.slice(),ownMove:r.pending[i],damage:r.damage.slice(),attacker:r.attacker,turn:r.turn,match:r.match,winner:r.winner,resultPending:r.resultPending,confirmed:r.confirmed[i],opponentConfirmed:r.confirmed[1-i],history:r.history.slice(0,150),locked:r.pending[i]!==null,opponentLocked:r.pending[1-i]!==null,ready:r.ready[i],opponentReady:r.ready[1-i],opponentOnline:!!r.tokens[1]&&now()-r.seen[1-i]<25000});
  function dispatch(action,b){
   const t=now();for(const [id,r] of rooms)if(t-r.touched>3600000)rooms.delete(id);
   if(action==='create'){
@@ -31,18 +31,24 @@ function createRooms(resolve,randomId,randomSide,now=Date.now){
   r.seen[i]=t;r.touched=t;
   if(action==='status')return ok({state:view(r,i)});
   if(action==='leave'){rooms.delete(r.id);return ok({left:true})}
+  if(action==='next'){
+   if(!r.tokens[1]||b.match!==r.match||b.turn!==r.turn)return fail(409,'最新のラウンド結果を確認してください。');
+   if(r.resultPending){r.confirmed[i]=true;if(r.confirmed.every(Boolean))r.resultPending=false}
+   return ok({state:view(r,i)});
+  }
   if(action==='move'){
+   if(r.resultPending)return fail(409,'ラウンド結果を表示中です。');
    if(!r.tokens[1]||r.winner!==null||b.match!==r.match||b.turn!==r.turn||r.pending[i]!==null||![1,2,3].includes(b.move))return fail(409,'この手は確定できません。最新の状態を確認してください。');
    r.pending[i]=b.move;
    if(r.pending.every(x=>x!==null)){
     const old=r.damage.slice(),a=r.attacker,z=resolve(old,a,r.pending[a],r.pending[1-a]);
     r.history.unshift({...z,oldDamage:old,round:r.turn});if(r.history.length>150)r.history.pop();
-    r.damage=z.damage;r.attacker=z.attacker;r.winner=z.winner;r.turn++;r.pending=[null,null];
+    r.damage=z.damage;r.attacker=z.attacker;r.winner=z.winner;r.turn++;r.pending=[null,null];r.resultPending=true;r.confirmed=[false,false];
    }
    return ok({state:view(r,i)});
   }
   if(action==='rematch'){
-   if(r.winner===null||b.match!==r.match)return fail(409,'対戦終了後に再戦できます。');
+   if(r.resultPending||r.winner===null||b.match!==r.match)return fail(409,'対戦終了後に再戦できます。');
    r.ready[i]=true;if(r.ready.every(Boolean))init(r,randomSide());return ok({state:view(r,i)});
   }
   return fail(404,'不明な操作です。');
@@ -52,7 +58,7 @@ function createRooms(resolve,randomId,randomSide,now=Date.now){
 const api=createRooms(resolveTurn,n=>crypto.randomBytes(n).toString('base64url'),()=>crypto.randomInt(2));
 const {createPartyRooms}=require('./party.js');
 const party=createPartyRooms(n=>crypto.randomBytes(n).toString('base64url'),n=>crypto.randomInt(n));
-const actions=new Set(['create','join','status','move','rematch','leave',...['create','join','status','start','move','next','rematch','leave','add-cpu','remove-cpu','difficulty'].map(x=>'party-'+x)]);
+const actions=new Set(['create','join','status','move','next','rematch','leave',...['create','join','status','start','move','next','rematch','leave','add-cpu','remove-cpu','difficulty'].map(x=>'party-'+x)]);
 function send(res,status,body){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(body));}
 const rates=new Map();
-http.createServer(async(req,res)=>{const u=new URL(req.url,'http://localhost');const origin=req.headers.origin;const allowed='https://one23-game.onrender.com';res.setHeader('Vary','Origin');if(origin===allowed){res.setHeader('Access-Control-Allow-Origin',allowed);res.setHeader('Access-Control-Allow-Methods','GET, POST, OPTIONS');res.setHeader('Access-Control-Allow-Headers','Content-Type');res.setHeader('Access-Control-Max-Age','600')}if(req.method==='OPTIONS')return origin===allowed?(res.writeHead(204),res.end()):send(res,403,{error:'Origin not allowed'});if(origin&&origin!==allowed&&origin!=='https://one23-game-online.onrender.com')return send(res,403,{error:'Origin not allowed'});if(req.method==='GET'&&u.pathname==='/healthz')return send(res,200,{ok:true,party:true,partyCpu:true,partyNext:true});if(req.method==='GET'&&u.pathname==='/'){const target=new URL('https://one23-game.onrender.com/online.html');const room=u.searchParams.get('room');if(room)target.searchParams.set('room',room);res.writeHead(302,{'Location':target.href,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});return res.end()}if(req.method!=='POST'||!u.pathname.startsWith('/api/'))return send(res,404,{error:'Not found'});const action=u.pathname.slice(5);if(!actions.has(action))return send(res,404,{error:'Not found'});if(!String(req.headers['content-type']).startsWith('application/json'))return send(res,415,{error:'Unsupported content type'});let raw='';try{for await(const c of req){raw+=c;if(raw.length>4096){return send(res,413,{error:'Request too large'})}}const b=JSON.parse(raw);if(!b||typeof b!=='object'||Array.isArray(b))return send(res,400,{error:'Invalid request'});if(['create','join','party-create','party-join'].includes(action)){const t=Date.now();for(const [k,v] of rates)if(t-v.start>60000)rates.delete(k);const ip=String(req.headers['x-forwarded-for']||req.socket.remoteAddress).split(',')[0].trim();let r=rates.get(ip)||{start:t,count:0};r.count++;rates.set(ip,r);if(r.count>20)return send(res,429,{error:'少し待ってからお試しください。'})}const result=action.startsWith('party-')?party.dispatch(action.slice(6),b):api.dispatch(action,b);return send(res,result.status,result.body)}catch(e){return send(res,400,{error:'通信内容を確認してください。'})}}).listen(Number(process.env.PORT)||3000,'0.0.0.0');
+http.createServer(async(req,res)=>{const u=new URL(req.url,'http://localhost');const origin=req.headers.origin;const allowed='https://one23-game.onrender.com';res.setHeader('Vary','Origin');if(origin===allowed){res.setHeader('Access-Control-Allow-Origin',allowed);res.setHeader('Access-Control-Allow-Methods','GET, POST, OPTIONS');res.setHeader('Access-Control-Allow-Headers','Content-Type');res.setHeader('Access-Control-Max-Age','600')}if(req.method==='OPTIONS')return origin===allowed?(res.writeHead(204),res.end()):send(res,403,{error:'Origin not allowed'});if(origin&&origin!==allowed&&origin!=='https://one23-game-online.onrender.com')return send(res,403,{error:'Origin not allowed'});if(req.method==='GET'&&u.pathname==='/healthz')return send(res,200,{ok:true,party:true,partyCpu:true,partyNext:true,duelNext:true});if(req.method==='GET'&&u.pathname==='/'){const target=new URL('https://one23-game.onrender.com/online.html');const room=u.searchParams.get('room');if(room)target.searchParams.set('room',room);res.writeHead(302,{'Location':target.href,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});return res.end()}if(req.method!=='POST'||!u.pathname.startsWith('/api/'))return send(res,404,{error:'Not found'});const action=u.pathname.slice(5);if(!actions.has(action))return send(res,404,{error:'Not found'});if(!String(req.headers['content-type']).startsWith('application/json'))return send(res,415,{error:'Unsupported content type'});let raw='';try{for await(const c of req){raw+=c;if(raw.length>4096){return send(res,413,{error:'Request too large'})}}const b=JSON.parse(raw);if(!b||typeof b!=='object'||Array.isArray(b))return send(res,400,{error:'Invalid request'});if(['create','join','party-create','party-join'].includes(action)){const t=Date.now();for(const [k,v] of rates)if(t-v.start>60000)rates.delete(k);const ip=String(req.headers['x-forwarded-for']||req.socket.remoteAddress).split(',')[0].trim();let r=rates.get(ip)||{start:t,count:0};r.count++;rates.set(ip,r);if(r.count>20)return send(res,429,{error:'少し待ってからお試しください。'})}const result=action.startsWith('party-')?party.dispatch(action.slice(6),b):api.dispatch(action,b);return send(res,result.status,result.body)}catch(e){return send(res,400,{error:'通信内容を確認してください。'})}}).listen(Number(process.env.PORT)||3000,'0.0.0.0');

@@ -114,7 +114,7 @@ function createPartyRooms(randomId,randomInt,now=Date.now){
     const j=b.seat;if(!Number.isInteger(j)||j<0||j>=4)return fail(400,'空席を選択してください。');
     if(action==='add-cpu'){
      if(r.players[j]!==null)return fail(409,'この席は使用中です。');
-     r.players[j]={cpu:true,name:'CPU '+(j+1),left:false,seen:t};r.hp[j]=5;
+     r.players[j]={cpu:true,name:'CPU '+(j===0?4:j),left:false,seen:t};r.hp[j]=5;
     }else{
      if(!r.players[j]?.cpu)return fail(409,'CPUだけ削除できます。');
      r.players[j]=null;r.hp[j]=0;

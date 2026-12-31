@@ -62,7 +62,7 @@ function createPartyRooms(randomId,randomInt,now=Date.now){
  const host=r=>humans(r)[0]??-1;
  const commitCpu=r=>{if(r.phase==='playing')for(const i of alive(r))if(r.players[i].cpu&&r.pending[i]===null)r.pending[i]=partyCpu(r.hp,r.attacker,i,r.history,r.difficulty,randomInt)};
  function nextAttacker(r,previous){const k=r.order.indexOf(previous);for(let j=1;j<=r.order.length;j++){const i=r.order[(k+j)%r.order.length];if(r.hp[i]>0&&!r.players[i].left)return i}return null}
- function finish(r){const a=alive(r);if(a.length>1)return false;r.phase='finished';for(const i of members(r))if(r.players[i].cpu)r.ready[i]=true;r.winner=a.length===1?a[0]:-1;r.pending=Array(4).fill(null);r.attacker=null;return true}
+ function finish(r){const a=alive(r);if(a.length>1)return false;r.phase='finished';r.reveal=false;for(const i of members(r))if(r.players[i].cpu)r.ready[i]=true;r.winner=a.length===1?a[0]:-1;r.pending=Array(4).fill(null);r.attacker=null;return true}
  function start(r){r.order=members(r);for(let i=r.order.length-1;i>0;i--){const j=randomInt(i+1);[r.order[i],r.order[j]]=[r.order[j],r.order[i]]}r.hp=Array.from({length:4},(_,i)=>r.players[i]&&!r.players[i].left?5:0);r.pending=Array(4).fill(null);r.ready=Array(4).fill(false);r.turn=1;r.match++;r.history=[];r.reveal=false;r.confirmed=Array(4).fill(false);r.phase='playing';r.winner=null;r.attacker=r.order[0];commitCpu(r)}
  function append(r,z){r.history.unshift(z);if(r.history.length>150)r.history.pop()}
  function openReveal(r){r.reveal=true;r.confirmed=Array(4).fill(false)}
@@ -145,9 +145,8 @@ function createPartyRooms(randomId,randomInt,now=Date.now){
    r.pending[i]=b.move;settle(r);return ok({state:view(r,i)});
   }
   if(action==='rematch'){
-   if(r.reveal)return fail(409,'ラウンド結果を表示中です。');
    if(r.phase!=='finished'||b.match!==r.match||members(r).length<3)return fail(409,'再戦には3人以上が必要です。');
-   r.ready[i]=true;maybeRematch(r);return ok({state:view(r,i)});
+   r.reveal=false;r.ready[i]=true;maybeRematch(r);return ok({state:view(r,i)});
   }
   return fail(404,'不明な操作です。');
  }

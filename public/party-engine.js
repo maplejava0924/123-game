@@ -63,11 +63,11 @@ function createPartyRooms(randomId,randomInt,now=Date.now){
  const commitCpu=r=>{if(r.phase==='playing')for(const i of alive(r))if(r.players[i].cpu&&r.pending[i]===null)r.pending[i]=partyCpu(r.hp,r.attacker,i,r.history,r.difficulty,randomInt)};
  function nextAttacker(r,previous){const k=r.order.indexOf(previous);for(let j=1;j<=r.order.length;j++){const i=r.order[(k+j)%r.order.length];if(r.hp[i]>0&&!r.players[i].left)return i}return null}
  function finish(r){const a=alive(r);if(a.length>1)return false;r.phase='finished';for(const i of members(r))if(r.players[i].cpu)r.ready[i]=true;r.winner=a.length===1?a[0]:-1;r.pending=Array(4).fill(null);r.attacker=null;return true}
- function start(r){r.order=members(r);for(let i=r.order.length-1;i>0;i--){const j=randomInt(i+1);[r.order[i],r.order[j]]=[r.order[j],r.order[i]]}r.hp=Array.from({length:4},(_,i)=>r.players[i]&&!r.players[i].left?5:0);r.pending=Array(4).fill(null);r.ready=Array(4).fill(false);r.turn=1;r.match++;r.history=[];r.phase='playing';r.winner=null;r.attacker=r.order[0];commitCpu(r)}
+ function start(r){r.order=members(r);for(let i=r.order.length-1;i>0;i--){const j=randomInt(i+1);[r.order[i],r.order[j]]=[r.order[j],r.order[i]]}r.hp=Array.from({length:4},(_,i)=>r.players[i]&&!r.players[i].left?5:0);r.pending=Array(4).fill(null);r.ready=Array(4).fill(false);r.turn=1;r.match++;r.history=[];r.revealUntil=0;r.phase='playing';r.winner=null;r.attacker=r.order[0];commitCpu(r)}
  function append(r,z){r.history.unshift(z);if(r.history.length>150)r.history.pop()}
  function settle(r){if(r.phase!=='playing'||!alive(r).every(i=>r.pending[i]!==null))return;
   const before=r.hp.slice(),z=resolveParty(before,r.attacker,r.pending);
-  append(r,{...z,before,round:r.turn});r.hp=z.hp;r.turn++;r.pending=Array(4).fill(null);
+  append(r,{...z,before,round:r.turn});r.revealUntil=now()+2000;r.hp=z.hp;r.turn++;r.pending=Array(4).fill(null);
   if(!finish(r)){if(!z.extra)r.attacker=nextAttacker(r,z.previousAttacker);commitCpu(r)}
  }
  function maybeRematch(r){const m=members(r);if(r.phase==='finished'&&m.length>=3&&m.every(i=>r.ready[i]))start(r)}
@@ -76,11 +76,11 @@ function createPartyRooms(randomId,randomInt,now=Date.now){
   if(r.phase==='lobby'){for(const i of indices)r.players[i]=null;return}
   if(r.phase==='playing'){
    if(finish(r))return;
-   if(indices.includes(previous)){append(r,{kind:'cancel',round:r.turn,previousAttacker:previous,reason});r.turn++;r.pending=Array(4).fill(null);r.attacker=nextAttacker(r,previous);commitCpu(r)}
+   if(indices.includes(previous)){append(r,{kind:'cancel',round:r.turn,previousAttacker:previous,reason});r.revealUntil=now()+2000;r.turn++;r.pending=Array(4).fill(null);r.attacker=nextAttacker(r,previous);commitCpu(r)}
    else settle(r);
   }else maybeRematch(r)
  }
- function view(r,i){return {id:r.id,me:i,phase:r.phase,host:host(r),difficulty:r.difficulty,players:r.players.map((p,j)=>p?{name:p.name,cpu:!!p.cpu,left:p.left,hp:r.hp[j],locked:r.pending[j]!==null,ready:r.ready[j],online:!p.left&&(p.cpu||now()-p.seen<25000)}:null),ownMove:r.pending[i],attacker:r.attacker,order:r.order.slice(),turn:r.turn,match:r.match,winner:r.winner,history:r.history.slice(0,150)}}
+ function view(r,i){return {id:r.id,me:i,phase:r.phase,host:host(r),difficulty:r.difficulty,revealRemaining:Math.max(0,(r.revealUntil||0)-now()),players:r.players.map((p,j)=>p?{name:p.name,cpu:!!p.cpu,left:p.left,hp:r.hp[j],locked:r.pending[j]!==null,ready:r.ready[j],online:!p.left&&(p.cpu||now()-p.seen<25000)}:null),ownMove:r.pending[i],attacker:r.attacker,order:r.order.slice(),turn:r.turn,match:r.match,winner:r.winner,history:r.history.slice(0,150)}}
  function dispatch(action,b){
   const t=now();for(const [id,r] of rooms)if(t-r.touched>3600000)rooms.delete(id);
   if(action==='create'){
@@ -101,7 +101,7 @@ function createPartyRooms(randomId,randomInt,now=Date.now){
   r.players[i].seen=t;r.touched=t;
   if(action==='status'){
    // Once all living players are CPUs, advance at most one round per polling interval.
-   if(r.phase==='playing'&&alive(r).every(j=>r.players[j].cpu)&&t-(r.lastCpuTick||0)>=850){r.lastCpuTick=t;settle(r)}
+   if(r.phase==='playing'&&alive(r).every(j=>r.players[j].cpu)&&t>=(r.revealUntil||0)&&t-(r.lastCpuTick||0)>=850){r.lastCpuTick=t;settle(r)}
    return ok({state:view(r,i)});
   }
   if(action==='leave'){remove(r,[i],'退出');if(!humans(r).length)rooms.delete(r.id);return ok({left:true})}
@@ -127,10 +127,12 @@ function createPartyRooms(randomId,randomInt,now=Date.now){
    start(r);return ok({state:view(r,i)});
   }
   if(action==='move'){
+   if(t<(r.revealUntil||0))return fail(409,'ラウンド結果を表示中です。');
    if(r.phase!=='playing'||r.hp[i]<=0||b.match!==r.match||b.turn!==r.turn||r.pending[i]!==null||![1,2,3].includes(b.move))return fail(409,'この手は確定できません。最新の状態を確認してください。');
    r.pending[i]=b.move;settle(r);return ok({state:view(r,i)});
   }
   if(action==='rematch'){
+   if(t<(r.revealUntil||0))return fail(409,'ラウンド結果を表示中です。');
    if(r.phase!=='finished'||b.match!==r.match||members(r).length<3)return fail(409,'再戦には3人以上が必要です。');
    r.ready[i]=true;maybeRematch(r);return ok({state:view(r,i)});
   }

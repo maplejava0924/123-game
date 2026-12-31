@@ -10,21 +10,22 @@ function resolveTurn(damage,attacker,attack,guess){
 }
 function createRooms(resolve,randomId,randomSide,now=Date.now){
  const rooms=new Map();
+ const name=(value,fallback)=>typeof value==='string'?Array.from(value.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,'').trim()).slice(0,16).join('')||fallback:fallback;
  const fail=(status,error)=>({status,body:{error}});
  const ok=body=>({status:200,body});
  const init=(r,first)=>{r.damage=[0,0];r.attacker=first;r.turn=1;r.pending=[null,null];r.history=[];r.winner=null;r.ready=[false,false];r.match=(r.match||0)+1};
- const view=(r,i)=>({id:r.id,me:i,joined:!!r.tokens[1],damage:r.damage.slice(),attacker:r.attacker,turn:r.turn,match:r.match,winner:r.winner,history:r.history.slice(0,150),locked:r.pending[i]!==null,opponentLocked:r.pending[1-i]!==null,ready:r.ready[i],opponentReady:r.ready[1-i],opponentOnline:!!r.tokens[1]&&now()-r.seen[1-i]<25000});
+ const view=(r,i)=>({id:r.id,me:i,joined:!!r.tokens[1],names:r.names.slice(),ownMove:r.pending[i],damage:r.damage.slice(),attacker:r.attacker,turn:r.turn,match:r.match,winner:r.winner,history:r.history.slice(0,150),locked:r.pending[i]!==null,opponentLocked:r.pending[1-i]!==null,ready:r.ready[i],opponentReady:r.ready[1-i],opponentOnline:!!r.tokens[1]&&now()-r.seen[1-i]<25000});
  function dispatch(action,b){
   const t=now();for(const [id,r] of rooms)if(t-r.touched>3600000)rooms.delete(id);
   if(action==='create'){
    if(rooms.size>=300)return fail(503,'ルームが満員です。時間をおいてお試しください。');
-   const id=randomId(12),token=randomId(32),r={id,tokens:[token,null],seen:[t,0],touched:t};init(r,randomSide());rooms.set(id,r);
+   const id=randomId(12),token=randomId(32),r={id,tokens:[token,null],names:[name(b.name,'プレイヤー1'),'プレイヤー2'],seen:[t,0],touched:t};init(r,randomSide());rooms.set(id,r);
    return ok({token,state:view(r,0)});
   }
   const r=rooms.get(b.id);if(!r)return fail(404,'ルームが見つかりません。新しく作成してください。');
   if(action==='join'){
    if(r.tokens[1])return fail(409,'このルームにはすでに2人います。');
-   const token=randomId(32);r.tokens[1]=token;r.seen[1]=t;r.touched=t;return ok({token,state:view(r,1)});
+   const token=randomId(32);r.tokens[1]=token;r.names[1]=name(b.name,'プレイヤー2');r.seen[1]=t;r.touched=t;return ok({token,state:view(r,1)});
   }
   const i=typeof b.token==='string'?r.tokens.indexOf(b.token):-1;if(i<0)return fail(403,'参加情報が無効です。');
   r.seen[i]=t;r.touched=t;

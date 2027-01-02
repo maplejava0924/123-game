@@ -61,19 +61,20 @@ function createPartyRooms(randomId,randomInt,now=Date.now,codeRandom=null){
  const members=r=>r.players.map((p,i)=>p&&!p.left?i:-1).filter(i=>i>=0);
  const alive=r=>members(r).filter(i=>r.hp[i]>0);
  const humans=r=>members(r).filter(i=>!r.players[i].cpu);
+ const confirmers=r=>alive(r).filter(i=>!r.players[i].cpu);
  const host=r=>humans(r)[0]??-1;
  const commitCpu=r=>{if(r.phase==='playing')for(const i of alive(r))if(r.players[i].cpu&&r.pending[i]===null)r.pending[i]=partyCpu(r.hp,r.attacker,i,r.history,r.difficulty,randomInt)};
  function nextAttacker(r,previous){const k=r.order.indexOf(previous);for(let j=1;j<=r.order.length;j++){const i=r.order[(k+j)%r.order.length];if(r.hp[i]>0&&!r.players[i].left)return i}return null}
  function finish(r){const a=alive(r);if(a.length>1)return false;r.phase='finished';r.reveal=false;for(const i of members(r))if(r.players[i].cpu)r.ready[i]=true;r.winner=a.length===1?a[0]:-1;for(const i of r.order)recordScore(r.scores[i],r.winner===i,r.winner===-1);r.pending=Array(4).fill(null);r.attacker=null;return true}
  function start(r){r.order=members(r);for(let i=r.order.length-1;i>0;i--){const j=randomInt(i+1);[r.order[i],r.order[j]]=[r.order[j],r.order[i]]}r.hp=Array.from({length:4},(_,i)=>r.players[i]&&!r.players[i].left?5:0);r.pending=Array(4).fill(null);r.ready=Array(4).fill(false);r.turn=1;r.match++;r.history=[];r.reveal=false;r.confirmed=Array(4).fill(false);r.phase='playing';r.winner=null;r.attacker=r.order[0];commitCpu(r)}
  function append(r,z){r.history.unshift(z);if(r.history.length>150)r.history.pop()}
- function openReveal(r){r.reveal=true;r.confirmed=Array(4).fill(false)}
+ function openReveal(r){r.reveal=true;r.revealAt=now();r.confirmed=Array(4).fill(false)}
  function settle(r){if(r.reveal||r.phase!=='playing'||!alive(r).every(i=>r.pending[i]!==null))return;
   const before=r.hp.slice(),z=resolveParty(before,r.attacker,r.pending);
   append(r,{...z,before,round:r.turn});openReveal(r);r.hp=z.hp;r.turn++;r.pending=Array(4).fill(null);
   if(!finish(r)&&!z.extra)r.attacker=nextAttacker(r,z.previousAttacker);
  }
- function resume(r){const people=humans(r);if(!r.reveal||!people.length||!people.every(i=>r.confirmed[i]))return;
+ function resume(r){const people=confirmers(r);if(!r.reveal||!people.every(i=>r.confirmed[i])||(!people.length&&now()-r.revealAt<1400))return;
   r.reveal=false;if(r.phase==='playing'){commitCpu(r);if(alive(r).every(i=>r.players[i].cpu))settle(r)}
  }
  function maybeRematch(r){const m=members(r);if(!r.reveal&&r.phase==='finished'&&m.length>=3&&m.every(i=>r.ready[i]))start(r)}
@@ -86,11 +87,11 @@ function createPartyRooms(randomId,randomInt,now=Date.now,codeRandom=null){
   }
   if(r.phase==='playing'){
    if(finish(r))return;
-   if(indices.includes(previous)){append(r,{kind:'cancel',round:r.turn,previousAttacker:previous,reason});openReveal(r);r.turn++;r.pending=Array(4).fill(null);r.attacker=nextAttacker(r,previous)}
+   if(indices.includes(previous)){append(r,{kind:'cancel',round:r.turn,previousAttacker:previous,reason});openReveal(r);r.turn++;r.pending=Array(4).fill(null);r.attacker=nextAttacker(r,previous);resume(r)}
    else settle(r);
   }else maybeRematch(r)
  }
- function view(r,i){return {id:r.id,code:r.code,me:i,phase:r.phase,host:host(r),difficulty:r.difficulty,resultPending:!!r.reveal,confirmed:!!r.confirmed?.[i],confirmedCount:humans(r).filter(j=>r.confirmed?.[j]).length,humanCount:humans(r).length,players:r.players.map((p,j)=>p?{name:p.name,cpu:!!p.cpu,left:p.left,hp:r.hp[j],locked:r.pending[j]!==null,ready:r.ready[j],online:!p.left&&(p.cpu||now()-p.seen<25000)}:null),ownMove:r.pending[i],attacker:r.attacker,order:r.order.slice(),turn:r.turn,match:r.match,winner:r.winner,history:r.history.slice(0,150),scores:r.scores.map(x=>({...x}))}}
+ function view(r,i){return {id:r.id,code:r.code,me:i,phase:r.phase,host:host(r),difficulty:r.difficulty,resultPending:!!r.reveal,confirmed:!confirmers(r).includes(i)||!!r.confirmed?.[i],confirmedCount:confirmers(r).filter(j=>r.confirmed?.[j]).length,humanCount:confirmers(r).length,players:r.players.map((p,j)=>p?{name:p.name,cpu:!!p.cpu,left:p.left,hp:r.hp[j],locked:r.pending[j]!==null,ready:r.ready[j],online:!p.left&&(p.cpu||now()-p.seen<25000)}:null),ownMove:r.pending[i],attacker:r.attacker,order:r.order.slice(),turn:r.turn,match:r.match,winner:r.winner,history:r.history.slice(0,150),scores:r.scores.map(x=>({...x}))}}
  function allocateCode(){if(!codeRandom)return null;const start=codeRandom(450000);const used=new Set([...rooms.values()].map(r=>r.code));for(let i=0;i<450000;i++){const c=String(550000+(start+i)%450000);if(!used.has(c))return c}return null}
  function dispatch(action,b){
   const t=now();for(const [id,r] of rooms)if(t-r.touched>3600000)rooms.delete(id);
@@ -113,7 +114,7 @@ function createPartyRooms(randomId,randomInt,now=Date.now,codeRandom=null){
   r.players[i].seen=t;r.touched=t;
   if(action==='status'){
    // Once all living players are CPUs, advance at most one round per polling interval.
-   if(!r.reveal&&r.phase==='playing'&&alive(r).every(j=>r.players[j].cpu))settle(r)
+   if(r.reveal)resume(r);else if(r.phase==='playing'&&alive(r).every(j=>r.players[j].cpu))settle(r)
    return ok({state:view(r,i)});
   }
   if(action==='leave'){remove(r,[i],'退出');if(!humans(r).length)rooms.delete(r.id);return ok({left:true})}
@@ -140,7 +141,7 @@ function createPartyRooms(randomId,randomInt,now=Date.now,codeRandom=null){
   }
   if(action==='next'){
    if(b.match!==r.match||b.turn!==r.turn)return fail(409,'最新のラウンド結果を確認してください。');
-   if(r.reveal){r.confirmed[i]=true;resume(r)}
+   if(r.reveal&&confirmers(r).includes(i)){r.confirmed[i]=true;resume(r)}
    return ok({state:view(r,i)});
   }
   if(action==='move'){
